@@ -4,7 +4,7 @@ from flask import Flask, g, jsonify, redirect, render_template, request, url_for
 
 app = Flask(__name__)
 app.config["DB_PATH"] = os.environ.get("DB_PATH", "data/notes.db")
-app.config["APP_TITLE"] = os.environ.get("APP_TITLE", "Sagarmoy's Notes")
+app.config["APP_TITLE"] = os.environ.get("APP_TITLE", "Sagar's new Notes")
 
 @app.context_processor
 def inject_title():
