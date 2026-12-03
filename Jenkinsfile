@@ -1,72 +1,59 @@
+// Same Jenkinsfile in both dev and prod branches.
+// The branch name decides the agent, the title and the port.
+def TARGET = (env.BRANCH_NAME == 'prod') ? 'prod' : 'dev'
+
 pipeline {
-    agent any
+    agent { label TARGET }
 
     environment {
-        APP_NAME   = 'notes-app'
-        IMAGE      = "notes-app:${BUILD_NUMBER}"
-        CONTAINER  = 'notes-app'
-        HOST_PORT  = '5000'
-        DATA_VOL   = 'notes-data'     // named Docker volume -> notes persist across deploys
-    }
-
-    options {
-        timestamps()
-        buildDiscarder(logRotator(numToKeepStr: '10'))
-        disableConcurrentBuilds()
-    }
-
-    triggers {
-        githubPush()                  // fires on GitHub webhook
+        APP_TITLE = "Notes ${TARGET} app"                    // "Notes dev app" / "Notes prod app"
+        HOST_PORT = "${TARGET == 'prod' ? '8082' : '8081'}"  // dev -> 8081, prod -> 8082
     }
 
     stages {
-        stage('Checkout') {
+        stage('Checkout_code') {
             steps {
                 checkout scm
+                echo "Branch: ${env.BRANCH_NAME} -> ${TARGET} agent, title: ${APP_TITLE}, port: ${HOST_PORT}"
+            }
+        }
+
+        stage('Build_Image') {
+            steps {
+                sh 'docker build -t notes-app:${BUILD_NUMBER} .'
             }
         }
 
         stage('Test') {
             steps {
-                // Run tests inside a throwaway Python container,
-                // so the EC2 host doesn't need Python installed.
                 sh '''
-                  docker run --rm -v "$WORKSPACE":/src -w /src python:3.12-slim \
-                    sh -c "pip install -q -r requirements.txt && pytest -v"
+                  docker run --rm -v "$WORKSPACE/tests":/app/tests:ro \
+                    notes-app:${BUILD_NUMBER} pytest -v -p no:cacheprovider tests/
                 '''
-            }
-        }
-
-        stage('Build Image') {
-            steps {
-                sh 'docker build -t $IMAGE -t notes-app:latest .'
             }
         }
 
         stage('Deploy') {
             steps {
                 sh '''
-                  docker rm -f $CONTAINER || true
-                  docker run -d --name $CONTAINER \
-                    --restart unless-stopped \
-                    -p $HOST_PORT:5000 \
-                    -v $DATA_VOL:/app/data \
-                    -e APP_VERSION=$BUILD_NUMBER \
-                    $IMAGE
+                  docker rm -f notes-app || true
+                  docker run -d --name notes-app --restart unless-stopped \
+                    -p $HOST_PORT:5000 -v notes-data:/app/data \
+                    -e APP_TITLE="$APP_TITLE" \
+                    notes-app:${BUILD_NUMBER}
                 '''
             }
         }
 
-        stage('Health Check') {
+        stage('Health_Check') {
             steps {
                 sh '''
                   for i in $(seq 1 10); do
-                    if curl -fs http://localhost:$HOST_PORT/health; then
-                      echo "\\nApp is healthy"; exit 0
-                    fi
-                    echo "Waiting for app... ($i)"; sleep 3
+                    curl -fs http://localhost:$HOST_PORT/health && exit 0
+                    echo "Waiting for app... attempt $i"; sleep 3
                   done
-                  echo "Health check failed"; docker logs $CONTAINER; exit 1
+                  echo "App did not become healthy"
+                  exit 1
                 '''
             }
         }
@@ -74,11 +61,11 @@ pipeline {
 
     post {
         success {
-            echo "Deployed build #${BUILD_NUMBER} -> http://<EC2-PUBLIC-IP>:${HOST_PORT}"
+            echo "SUCCESS: '${APP_TITLE}' build #${BUILD_NUMBER} deployed on the ${TARGET} agent, port ${HOST_PORT}"
         }
-        always {
-            // keep the last few images, clean the rest
-            sh 'docker image prune -f || true'
+        failure {
+            echo "FAILED: ${env.BRANCH_NAME} build #${BUILD_NUMBER}"
+            sh 'docker logs --tail 50 notes-app || true'
         }
     }
 }
