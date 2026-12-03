@@ -36,7 +36,8 @@ curl -X DELETE localhost:5000/api/notes/1
    sudo apt update
    sudo apt install -y docker.io git
    sudo systemctl enable --now docker
-   sudo usermod -aG docker jenkins
+   sudo usermod -aG docker jenkins ##if it is a jenkins master node
+   sudo usermod -aG docker ubuntu #if it is a jenkins worker node
    sudo systemctl restart jenkins
    ```
 2. **Security group** — inbound: `8080` (Jenkins, ideally your IP only), `5000` (app), `22` (SSH, your IP).
